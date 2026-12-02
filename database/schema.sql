@@ -1,293 +1,528 @@
--- 1. Desactivar comprobación de claves ajenas para permitir el borrado
-USE hospital_surgery_db
+-- Group E (Surgery) | MySQL 8 schema
+-- Exported from imtm2026_cirugia on 2026-12-02.
+-- Create the tables in an empty database. Reference data is in database/sample_data.sql.
+-- Requires the common catalogs and user tables in imtm2026_hospital.
 
-SET FOREIGN_KEY_CHECKS = 0;
-
--- 2. Borrar todas las tablas en orden
-DROP TABLE IF EXISTS professionals;
-DROP TABLE IF EXISTS system_users;
-DROP TABLE IF EXISTS operating_rooms;
-DROP TABLE IF EXISTS procedures;
-DROP TABLE IF EXISTS surgical_report_versions;
-DROP TABLE IF EXISTS surgical_reports;
-DROP TABLE IF EXISTS operation_team;
-DROP TABLE IF EXISTS schedule;
-DROP TABLE IF EXISTS operation_costs;
-DROP TABLE IF EXISTS operation_images;
-DROP TABLE IF EXISTS surgical_operations;
-DROP TABLE IF EXISTS surgical_complications;
-DROP TABLE IF EXISTS checklist;
-DROP TABLE IF EXISTS interconsultations;
-DROP TABLE IF EXISTS professional_audit_log;
-
--- 3. Volver a activar las restricciones
-SET FOREIGN_KEY_CHECKS = 1;
-CREATE TABLE operating_rooms (
-    id_operating_room INT AUTO_INCREMENT PRIMARY KEY,
-    room_code VARCHAR(50) NOT NULL UNIQUE,
-        CHECK (room_code IN ('OR-URG-01', 'OR-URG-02', 'OR-URG-03', 'OR-PROG-01', 'OR-PROG-02', 'OR-PROG-03', 'OR-PROG-04', 'OR-PROG-05', 'OR-HYB-01')),
-    room_name VARCHAR(100) NOT NULL,
-    room_type VARCHAR(30) NOT NULL
-        CHECK (room_type IN ('urgent', 'programmed', 'hybrid')),
-    room_state VARCHAR(30) NOT NULL
-        CHECK (room_state IN ('available', 'not available'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE surgical_operations (
-    id_operation INT AUTO_INCREMENT PRIMARY KEY,
-    id_patient INT NOT NULL,
-    id_episode INT NOT NULL,
-    id_operating_room INT NOT NULL,
-    parent_operation_id INT NULL,
-    procedure_code VARCHAR(30) NULL,
-    procedure_name VARCHAR(255) NOT NULL,
-    diagnosis_icd10 VARCHAR(20) NULL,
-    priority_level ENUM('Life_threatening', 'Urgent', 'Scheduled') NOT NULL DEFAULT 'Urgent',
-    operation_status ENUM('Scheduled', 'In_progress', 'Completed', 'Rescheduled', 'Cancelled') NOT NULL DEFAULT 'Scheduled',
-    scheduled_start DATETIME NULL,
-    scheduled_end DATETIME NULL,
-    room_entry_at DATETIME NULL,
-    surgery_start_at DATETIME NULL,
-    surgery_end_at DATETIME NULL,
-    room_exit_at DATETIME NULL,
-    reschedule_reason TEXT NULL,
-    surgical_report TEXT NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    INDEX idx_operations_patient (id_patient),
-    INDEX idx_operations_episode (id_episode),
-
-    CONSTRAINT fk_operations_room
-        FOREIGN KEY (id_operating_room) REFERENCES operating_rooms(id_operating_room)
-        ON DELETE RESTRICT ON UPDATE CASCADE,
-
-    CONSTRAINT fk_operations_parent
-        FOREIGN KEY (parent_operation_id) REFERENCES surgical_operations(id_operation)
-        ON DELETE SET NULL ON UPDATE CASCADE,
-
-    CONSTRAINT chk_operations_real_times
-        CHECK (
-            (room_entry_at IS NULL OR room_exit_at IS NULL OR room_exit_at >= room_entry_at)
-            AND (surgery_start_at IS NULL OR surgery_end_at IS NULL OR surgery_end_at >= surgery_start_at)
-        )
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+SET SQL_MODE = "NO_AUTO_VALUE_ON_ZERO";
+START TRANSACTION;
+SET time_zone = "+00:00";
 
 
-CREATE TABLE operation_team (
-    id_operation_team INT AUTO_INCREMENT PRIMARY KEY,
-    id_operation INT NOT NULL,
-    id_professional INT NOT NULL,
-    team_role ENUM('Surgeon', 'Anaesthetist', 'Scrub_nurse', 'Circulating_nurse', 'Nursing_assistant', 'Consultant') NOT NULL,
-    is_lead BOOLEAN NOT NULL DEFAULT FALSE,
+/*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
+/*!40101 SET @OLD_CHARACTER_SET_RESULTS=@@CHARACTER_SET_RESULTS */;
+/*!40101 SET @OLD_COLLATION_CONNECTION=@@COLLATION_CONNECTION */;
+/*!40101 SET NAMES utf8mb4 */;
 
-    CONSTRAINT fk_team_operation
-        FOREIGN KEY (id_operation) REFERENCES surgical_operations(id_operation)
-        ON DELETE CASCADE ON UPDATE CASCADE,
+--
+-- Database: `imtm2026_cirugia`
+--
 
-    CONSTRAINT fk_team_professional
-        FOREIGN KEY (id_professional) REFERENCES professionals(id_professional)
-        ON DELETE RESTRICT ON UPDATE CASCADE,
+-- --------------------------------------------------------
 
-    CONSTRAINT uq_operation_professional_role
-        UNIQUE (id_operation, id_professional, team_role)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- Table structure for table `checklist`
+--
 
+CREATE TABLE `checklist` (
+  `id_checklist` int NOT NULL,
+  `id_operation` int NOT NULL,
+  `phase` varchar(20) NOT NULL,
+  `checklist_item` varchar(255) NOT NULL,
+  `is_completed` tinyint(1) NOT NULL DEFAULT '0',
+  `codigo_usuario` varchar(6) DEFAULT NULL,
+  `completion_date` datetime DEFAULT NULL
+) ;
 
-CREATE TABLE operation_costs (
-    id_operation_cost INT AUTO_INCREMENT PRIMARY KEY,
+-- --------------------------------------------------------
 
-    id_operation INT NOT NULL,
+--
+-- Table structure for table `complication_types`
+--
 
-    cost_concept VARCHAR(30) NOT NULL
-        CHECK (cost_concept IN (
-            'procedure',
-            'operating room',
-            'anaesthesia',
-            'materials',
-            'service'
-        )),
+CREATE TABLE `complication_types` (
+  `id_complication_type` int NOT NULL,
+  `icd10_code` varchar(20) NOT NULL,
+  `name_es` varchar(150) NOT NULL,
+  `category` enum('Infection','Bleeding','Wound','Intraoperative_injury','Digestive','Thromboembolic','Anaesthetic','Other') NOT NULL,
+  `default_severity` enum('mild','moderate','severe','critical') CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL DEFAULT 'moderate',
+  `is_ssi` tinyint(1) NOT NULL DEFAULT '0',
+  `source_case` tinyint DEFAULT NULL,
+  `is_active` tinyint(1) NOT NULL DEFAULT '1'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-    billing_unit VARCHAR(20) NOT NULL
-        CHECK (billing_unit IN (
-            'fixed',
-            'per minute',
-            'per day'
-        )),
+-- --------------------------------------------------------
 
-    quantity DECIMAL(10, 2) NOT NULL
-        CHECK (quantity > 0),
+--
+-- Table structure for table `mod_ajustes`
+--
 
-    unit_price DECIMAL(10, 2) NOT NULL
-        CHECK (unit_price >= 0),
+CREATE TABLE `mod_ajustes` (
+  `clave` varchar(30) NOT NULL,
+  `valor` varchar(100) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-    CONSTRAINT fk_op_costs_operation
-        FOREIGN KEY (id_operation)
-        REFERENCES surgical_operations(id_operation)
-        ON DELETE CASCADE
-        ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci; 
+-- --------------------------------------------------------
 
-CREATE TABLE surgical_complications (
-    id_complication INT AUTO_INCREMENT PRIMARY KEY,
-    id_operation INT NOT NULL,
-    readmission_episode_id INT NULL,
-    id_professional INT NULL,
-    complication_code VARCHAR(20) NULL,
-    complication_type VARCHAR(150) NOT NULL,
-    severity ENUM('Mild', 'Moderate', 'Severe', 'Critical') NOT NULL DEFAULT 'Moderate',
-    detected_at DATETIME NOT NULL,
-    description TEXT NULL,
+--
+-- Table structure for table `operating_rooms`
+--
 
-    CONSTRAINT fk_complications_operation
-        FOREIGN KEY (id_operation) REFERENCES surgical_operations(id_operation)
-        ON DELETE RESTRICT ON UPDATE CASCADE,
+CREATE TABLE `operating_rooms` (
+  `id_OR` int NOT NULL,
+  `room_code` varchar(50) NOT NULL,
+  `room_name` varchar(100) NOT NULL,
+  `room_type` varchar(30) NOT NULL,
+  `room_state` varchar(30) NOT NULL DEFAULT 'Available',
+  `cost_per_minute` decimal(6,2) NOT NULL DEFAULT '14.50',
+  `daily_available_minutes` int NOT NULL DEFAULT '480'
+) ;
 
-    CONSTRAINT fk_complications_professional
-        FOREIGN KEY (id_professional) REFERENCES professionals(id_professional)
-        ON DELETE SET NULL ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- --------------------------------------------------------
 
-CREATE TABLE surgical_reports (
-    id_report INT AUTO_INCREMENT PRIMARY KEY,
-    id_operation INT NOT NULL UNIQUE,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    current_version INT,
-    status_r VARCHAR(30) NOT NULL,
+--
+-- Table structure for table `operation_costs`
+--
 
-    CONSTRAINT chk_status_r CHECK (
-        status_r IN ('draft', 'completed', 'approved')
-    ),
+CREATE TABLE `operation_costs` (
+  `id_operation_cost` int NOT NULL,
+  `id_operation` int NOT NULL,
+  `cost_concept` varchar(30) NOT NULL,
+  `concept_description` varchar(150) DEFAULT NULL,
+  `billing_unit` varchar(30) NOT NULL,
+  `quantity` decimal(10,2) NOT NULL,
+  `unit_price` decimal(10,2) NOT NULL,
+  `line_total` decimal(12,2) GENERATED ALWAYS AS (round((`quantity` * `unit_price`),2)) STORED,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ;
 
-    CONSTRAINT chk_report_version CHECK (
-        current_version IS NULL
-        OR current_version >= 1
-    ),
+-- --------------------------------------------------------
 
-    CONSTRAINT fk_reports_operation
-        FOREIGN KEY (id_operation)
-        REFERENCES surgical_operations(id_operation)
-        ON DELETE CASCADE
-        ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- Table structure for table `operation_reschedules`
+--
 
-CREATE TABLE surgical_report_versions (
-    id_report_version INT AUTO_INCREMENT PRIMARY KEY,
-    id_report INT NOT NULL,
-    version_number INT NOT NULL,
-    id_professional INT NOT NULL,
-    report_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    report_content TEXT,
+CREATE TABLE `operation_reschedules` (
+  `id_reschedule` int NOT NULL,
+  `id_operation` int NOT NULL,
+  `previous_room_id` int DEFAULT NULL,
+  `new_room_id` int DEFAULT NULL,
+  `previous_start` datetime DEFAULT NULL,
+  `previous_end` datetime DEFAULT NULL,
+  `new_start` datetime DEFAULT NULL,
+  `new_end` datetime DEFAULT NULL,
+  `reason_code` varchar(30) NOT NULL,
+  `reason_text` text NOT NULL,
+  `displaced_by_operation_id` int DEFAULT NULL,
+  `decided_by` varchar(6) NOT NULL,
+  `decided_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ;
 
-    CONSTRAINT fk_report_versions_report
-        FOREIGN KEY (id_report)
-        REFERENCES surgical_reports(id_report)
-        ON DELETE CASCADE
-        ON UPDATE CASCADE,
+-- --------------------------------------------------------
 
-    CONSTRAINT fk_report_versions_professional
-        FOREIGN KEY (id_professional)
-        REFERENCES professionals(id_professional)
-        ON DELETE RESTRICT
-        ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- Table structure for table `operation_team`
+--
 
-CREATE TABLE operation_images (
-    id_image INT AUTO_INCREMENT PRIMARY KEY,
+CREATE TABLE `operation_team` (
+  `id_operation_team` int NOT NULL,
+  `id_operation` int NOT NULL,
+  `codigo_usuario` varchar(6) NOT NULL,
+  `role_in_operation` varchar(30) NOT NULL,
+  `is_lead` tinyint(1) NOT NULL DEFAULT '0'
+) ;
 
-    id_operation INT NOT NULL,
-    id_complication INT,
-    id_professional INT NOT NULL,
+-- --------------------------------------------------------
 
-    image_path VARCHAR(500) NOT NULL,
-    image_date DATETIME NOT NULL,
-    upload_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+--
+-- Table structure for table `surgical_complications`
+--
 
-    description TEXT,
+CREATE TABLE `surgical_complications` (
+  `id_complication` int NOT NULL,
+  `id_operation` int NOT NULL,
+  `reported_by` varchar(6) NOT NULL,
+  `readmission_episode_id` int DEFAULT NULL,
+  `id_complication_type` int NOT NULL,
+  `severity` varchar(20) NOT NULL DEFAULT 'moderate',
+  `detected_at` datetime NOT NULL,
+  `description` text
+) ;
 
-    file_type VARCHAR(10) NOT NULL
-        CHECK (file_type IN (
-            'jpg',
-            'jpeg',
-            'png'
-        )),
+-- --------------------------------------------------------
 
-    CONSTRAINT fk_op_images_operation
-        FOREIGN KEY (id_operation)
-        REFERENCES surgical_operations(id_operation)
-        ON DELETE CASCADE
-        ON UPDATE CASCADE,
+--
+-- Table structure for table `surgical_operations`
+--
 
-    CONSTRAINT fk_op_images_complication
-        FOREIGN KEY (id_complication)
-        REFERENCES surgical_complications(id_complication)
-        ON DELETE SET NULL
-        ON UPDATE CASCADE,
+CREATE TABLE `surgical_operations` (
+  `id_operation` int NOT NULL,
+  `id_episode` int NOT NULL,
+  `id_OR` int DEFAULT NULL,
+  `parent_operation_id` int DEFAULT NULL,
+  `codigo_snomed` varchar(18) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `priority_level` varchar(30) NOT NULL,
+  `operation_status` varchar(20) NOT NULL DEFAULT 'Waiting',
+  `indicated_by` varchar(6) NOT NULL,
+  `indicated_at` datetime NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `scheduled_start` datetime DEFAULT NULL,
+  `scheduled_end` datetime DEFAULT NULL,
+  `surgery_start_at` datetime DEFAULT NULL,
+  `surgery_end_at` datetime DEFAULT NULL,
+  `actual_room_start` datetime DEFAULT NULL,
+  `actual_room_end` datetime DEFAULT NULL
+) ;
 
-    CONSTRAINT fk_op_images_professional
-        FOREIGN KEY (id_professional)
-        REFERENCES professionals(id_professional)
-        ON DELETE RESTRICT
-        ON UPDATE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- --------------------------------------------------------
 
-CREATE TABLE checklist (
-    id_checklist INT AUTO_INCREMENT PRIMARY KEY,
-    id_operation INT NOT NULL,
-    checklist_item VARCHAR(255) NOT NULL,
-    is_completed BOOLEAN NOT NULL DEFAULT FALSE,
-    completed_by INT NULL,
-    completion_date DATETIME NULL,
+--
+-- Table structure for table `surgical_reports`
+--
 
-    CONSTRAINT fk_checklist_operation
-        FOREIGN KEY (id_operation) REFERENCES surgical_operations(id_operation),
+CREATE TABLE `surgical_reports` (
+  `id_report` int NOT NULL,
+  `id_operation` int NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `current_version` int NOT NULL,
+  `status_r` varchar(20) NOT NULL DEFAULT 'Draft',
+  `signed_by` varchar(6) DEFAULT NULL,
+  `signed_at` datetime DEFAULT NULL
+) ;
 
-    CONSTRAINT fk_checklist_completed_by
-        FOREIGN KEY (completed_by) REFERENCES professionals(id_professional),
+-- --------------------------------------------------------
 
-    CONSTRAINT chk_checklist_completed_fields
-        CHECK (
-            is_completed = FALSE
-            OR (completed_by IS NOT NULL AND completion_date IS NOT NULL)
-        )
-        
-);
-CREATE TABLE professional_audit_log (
-    id_audit INT AUTO_INCREMENT PRIMARY KEY,
-    id_professional INT NOT NULL,
-    action_type VARCHAR(100) NOT NULL,
-    target_table VARCHAR(100) NOT NULL,
-    target_id INT NULL,
-    request_summary TEXT NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+--
+-- Table structure for table `surgical_report_versions`
+--
 
-    CONSTRAINT fk_audit_professional
-        FOREIGN KEY (id_professional) REFERENCES professionals(id_professional)
-);
+CREATE TABLE `surgical_report_versions` (
+  `id_report_version` int NOT NULL,
+  `id_report` int NOT NULL,
+  `version_number` int NOT NULL,
+  `codigo_usuario` varchar(6) NOT NULL,
+  `report_date` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `report_content` text NOT NULL,
+  `is_ai_generated` tinyint(1) NOT NULL DEFAULT '0',
+  `reviewed_by` varchar(6) DEFAULT NULL
+) ;
 
-CREATE TABLE interconsultations (
-    id_interconsultation INT AUTO_INCREMENT PRIMARY KEY,
-    id_episode INT NOT NULL,
-    id_operation INT NULL,
-    requesting_professional INT NOT NULL,
-    requesting_specialty VARCHAR(150) NOT NULL, -- ej. 'Urgencias', 'Medicina Interna', 'Cirugía General'
-    requested_specialty VARCHAR(150) NOT NULL,  -- ej. 'Urología', 'Otorrinolaringología', 'Neurocirugía', 'Cirugía General'
-    responding_professional INT NULL,
-    request_date DATETIME NOT NULL,
-    reason TEXT NOT NULL,
-    status_ic VARCHAR(20) NOT NULL DEFAULT 'Pending',
-    response_date DATETIME NULL,
-    response TEXT NULL,
+-- --------------------------------------------------------
 
-    CONSTRAINT fk_interconsultations_operation
-        FOREIGN KEY (id_operation) REFERENCES surgical_operations(id_operation),
+--
+-- Table structure for table `sur_auditory_log`
+--
 
-    CONSTRAINT fk_interconsultations_req_prof
-        FOREIGN KEY (requesting_professional) REFERENCES professionals(id_professional),
+CREATE TABLE `sur_auditory_log` (
+  `id_audit` int NOT NULL,
+  `codigo_usuario` varchar(6) NOT NULL,
+  `profile_role` varchar(30) DEFAULT NULL,
+  `action_type` varchar(100) NOT NULL,
+  `target_table` varchar(100) NOT NULL,
+  `target_id` varchar(50) DEFAULT NULL,
+  `request_summary` text,
+  `generated_sql` text,
+  `response_summary` text,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
-    CONSTRAINT fk_interconsultations_resp_prof
-        FOREIGN KEY (responding_professional) REFERENCES professionals(id_professional),
+-- --------------------------------------------------------
 
-    CONSTRAINT chk_interconsultations_status
-        CHECK (status_ic IN ('Pending', 'accepted', 'completed', 'cancelled'))
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+--
+-- Table structure for table `sur_interconsultations`
+--
 
+CREATE TABLE `sur_interconsultations` (
+  `id_interconsultation` int NOT NULL,
+  `id_episode` int NOT NULL,
+  `id_operation` int DEFAULT NULL,
+  `requesting_user` varchar(6) NOT NULL,
+  `requested_specialty` varchar(150) NOT NULL,
+  `responding_user` varchar(6) DEFAULT NULL,
+  `urgency` varchar(10) NOT NULL DEFAULT 'Routine',
+  `status_ic` varchar(20) NOT NULL DEFAULT 'Pending',
+  `outcome` varchar(30) DEFAULT NULL,
+  `cost` decimal(10,2) NOT NULL DEFAULT '0.00',
+  `request_date` datetime NOT NULL,
+  `scheduled_at` datetime DEFAULT NULL,
+  `response_date` datetime DEFAULT NULL,
+  `reason` text NOT NULL,
+  `response` text,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ;
+
+--
+-- Indexes for dumped tables
+--
+
+--
+-- Indexes for table `checklist`
+--
+ALTER TABLE `checklist`
+  ADD PRIMARY KEY (`id_checklist`),
+  ADD KEY `idx_checklist_operation` (`id_operation`),
+  ADD KEY `fk_checklist_usuario` (`codigo_usuario`);
+
+--
+-- Indexes for table `complication_types`
+--
+ALTER TABLE `complication_types`
+  ADD PRIMARY KEY (`id_complication_type`),
+  ADD UNIQUE KEY `icd10_code` (`icd10_code`);
+
+--
+-- Indexes for table `mod_ajustes`
+--
+ALTER TABLE `mod_ajustes`
+  ADD PRIMARY KEY (`clave`);
+
+--
+-- Indexes for table `operating_rooms`
+--
+ALTER TABLE `operating_rooms`
+  ADD PRIMARY KEY (`id_OR`),
+  ADD UNIQUE KEY `room_code` (`room_code`);
+
+--
+-- Indexes for table `operation_costs`
+--
+ALTER TABLE `operation_costs`
+  ADD PRIMARY KEY (`id_operation_cost`),
+  ADD KEY `fk_costs_operation` (`id_operation`);
+
+--
+-- Indexes for table `operation_reschedules`
+--
+ALTER TABLE `operation_reschedules`
+  ADD PRIMARY KEY (`id_reschedule`),
+  ADD KEY `idx_resched_operation` (`id_operation`),
+  ADD KEY `idx_resched_decided_at` (`decided_at`),
+  ADD KEY `fk_resched_prev_room` (`previous_room_id`),
+  ADD KEY `fk_resched_new_room` (`new_room_id`),
+  ADD KEY `fk_resched_displaced_by` (`displaced_by_operation_id`),
+  ADD KEY `fk_resched_decided_by` (`decided_by`);
+
+--
+-- Indexes for table `operation_team`
+--
+ALTER TABLE `operation_team`
+  ADD PRIMARY KEY (`id_operation_team`),
+  ADD UNIQUE KEY `uq_operation_user` (`id_operation`,`codigo_usuario`),
+  ADD KEY `fk_team_user` (`codigo_usuario`);
+
+--
+-- Indexes for table `surgical_complications`
+--
+ALTER TABLE `surgical_complications`
+  ADD PRIMARY KEY (`id_complication`),
+  ADD KEY `fk_complication_operation` (`id_operation`),
+  ADD KEY `fk_complication_type` (`id_complication_type`),
+  ADD KEY `fk_complication_user` (`reported_by`);
+
+--
+-- Indexes for table `surgical_operations`
+--
+ALTER TABLE `surgical_operations`
+  ADD PRIMARY KEY (`id_operation`),
+  ADD KEY `idx_op_episode` (`id_episode`),
+  ADD KEY `idx_op_room_schedule` (`id_OR`,`scheduled_start`,`scheduled_end`),
+  ADD KEY `fk_operation_procedure` (`codigo_snomed`),
+  ADD KEY `fk_parent_operation` (`parent_operation_id`),
+  ADD KEY `fk_operation_indicated_by` (`indicated_by`);
+
+--
+-- Indexes for table `surgical_reports`
+--
+ALTER TABLE `surgical_reports`
+  ADD PRIMARY KEY (`id_report`),
+  ADD UNIQUE KEY `id_operation` (`id_operation`),
+  ADD KEY `fk_report_signed_by` (`signed_by`);
+
+--
+-- Indexes for table `surgical_report_versions`
+--
+ALTER TABLE `surgical_report_versions`
+  ADD PRIMARY KEY (`id_report_version`),
+  ADD UNIQUE KEY `uq_report_version` (`id_report`,`version_number`),
+  ADD KEY `fk_report_version_user` (`codigo_usuario`),
+  ADD KEY `fk_report_version_reviewer` (`reviewed_by`);
+
+--
+-- Indexes for table `sur_auditory_log`
+--
+ALTER TABLE `sur_auditory_log`
+  ADD PRIMARY KEY (`id_audit`),
+  ADD KEY `idx_audit_target` (`target_table`,`target_id`),
+  ADD KEY `idx_audit_created_at` (`created_at`),
+  ADD KEY `fk_sur_audit_usuario` (`codigo_usuario`);
+
+--
+-- Indexes for table `sur_interconsultations`
+--
+ALTER TABLE `sur_interconsultations`
+  ADD PRIMARY KEY (`id_interconsultation`),
+  ADD KEY `idx_sur_ic_episode` (`id_episode`),
+  ADD KEY `idx_sur_ic_status` (`status_ic`),
+  ADD KEY `fk_sur_ic_operation` (`id_operation`),
+  ADD KEY `fk_sur_ic_req_user` (`requesting_user`),
+  ADD KEY `fk_sur_ic_resp_user` (`responding_user`);
+
+--
+-- AUTO_INCREMENT for dumped tables
+--
+
+--
+-- AUTO_INCREMENT for table `checklist`
+--
+ALTER TABLE `checklist`
+  MODIFY `id_checklist` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `complication_types`
+--
+ALTER TABLE `complication_types`
+  MODIFY `id_complication_type` int NOT NULL AUTO_INCREMENT, AUTO_INCREMENT=12;
+
+--
+-- AUTO_INCREMENT for table `operating_rooms`
+--
+ALTER TABLE `operating_rooms`
+  MODIFY `id_OR` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `operation_costs`
+--
+ALTER TABLE `operation_costs`
+  MODIFY `id_operation_cost` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `operation_reschedules`
+--
+ALTER TABLE `operation_reschedules`
+  MODIFY `id_reschedule` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `operation_team`
+--
+ALTER TABLE `operation_team`
+  MODIFY `id_operation_team` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `surgical_complications`
+--
+ALTER TABLE `surgical_complications`
+  MODIFY `id_complication` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `surgical_operations`
+--
+ALTER TABLE `surgical_operations`
+  MODIFY `id_operation` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `surgical_reports`
+--
+ALTER TABLE `surgical_reports`
+  MODIFY `id_report` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `surgical_report_versions`
+--
+ALTER TABLE `surgical_report_versions`
+  MODIFY `id_report_version` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `sur_auditory_log`
+--
+ALTER TABLE `sur_auditory_log`
+  MODIFY `id_audit` int NOT NULL AUTO_INCREMENT;
+
+--
+-- AUTO_INCREMENT for table `sur_interconsultations`
+--
+ALTER TABLE `sur_interconsultations`
+  MODIFY `id_interconsultation` int NOT NULL AUTO_INCREMENT;
+
+--
+-- Constraints for dumped tables
+--
+
+--
+-- Constraints for table `checklist`
+--
+ALTER TABLE `checklist`
+  ADD CONSTRAINT `fk_checklist_operation` FOREIGN KEY (`id_operation`) REFERENCES `surgical_operations` (`id_operation`),
+  ADD CONSTRAINT `fk_checklist_usuario` FOREIGN KEY (`codigo_usuario`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`);
+
+--
+-- Constraints for table `operation_costs`
+--
+ALTER TABLE `operation_costs`
+  ADD CONSTRAINT `fk_costs_operation` FOREIGN KEY (`id_operation`) REFERENCES `surgical_operations` (`id_operation`);
+
+--
+-- Constraints for table `operation_reschedules`
+--
+ALTER TABLE `operation_reschedules`
+  ADD CONSTRAINT `fk_resched_decided_by` FOREIGN KEY (`decided_by`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`),
+  ADD CONSTRAINT `fk_resched_displaced_by` FOREIGN KEY (`displaced_by_operation_id`) REFERENCES `surgical_operations` (`id_operation`),
+  ADD CONSTRAINT `fk_resched_new_room` FOREIGN KEY (`new_room_id`) REFERENCES `operating_rooms` (`id_OR`),
+  ADD CONSTRAINT `fk_resched_operation` FOREIGN KEY (`id_operation`) REFERENCES `surgical_operations` (`id_operation`),
+  ADD CONSTRAINT `fk_resched_prev_room` FOREIGN KEY (`previous_room_id`) REFERENCES `operating_rooms` (`id_OR`);
+
+--
+-- Constraints for table `operation_team`
+--
+ALTER TABLE `operation_team`
+  ADD CONSTRAINT `fk_team_operation` FOREIGN KEY (`id_operation`) REFERENCES `surgical_operations` (`id_operation`),
+  ADD CONSTRAINT `fk_team_user` FOREIGN KEY (`codigo_usuario`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`);
+
+--
+-- Constraints for table `surgical_complications`
+--
+ALTER TABLE `surgical_complications`
+  ADD CONSTRAINT `fk_complication_operation` FOREIGN KEY (`id_operation`) REFERENCES `surgical_operations` (`id_operation`),
+  ADD CONSTRAINT `fk_complication_type` FOREIGN KEY (`id_complication_type`) REFERENCES `complication_types` (`id_complication_type`),
+  ADD CONSTRAINT `fk_complication_user` FOREIGN KEY (`reported_by`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`);
+
+--
+-- Constraints for table `surgical_operations`
+--
+ALTER TABLE `surgical_operations`
+  ADD CONSTRAINT `fk_operation_indicated_by` FOREIGN KEY (`indicated_by`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`),
+  ADD CONSTRAINT `fk_operation_procedure` FOREIGN KEY (`codigo_snomed`) REFERENCES `imtm2026_hospital`.`comun_snomed_procedimientos` (`codigo_snomed`),
+  ADD CONSTRAINT `fk_operation_room` FOREIGN KEY (`id_OR`) REFERENCES `operating_rooms` (`id_OR`),
+  ADD CONSTRAINT `fk_parent_operation` FOREIGN KEY (`parent_operation_id`) REFERENCES `surgical_operations` (`id_operation`);
+
+--
+-- Constraints for table `surgical_reports`
+--
+ALTER TABLE `surgical_reports`
+  ADD CONSTRAINT `fk_report_operation` FOREIGN KEY (`id_operation`) REFERENCES `surgical_operations` (`id_operation`),
+  ADD CONSTRAINT `fk_report_signed_by` FOREIGN KEY (`signed_by`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`);
+
+--
+-- Constraints for table `surgical_report_versions`
+--
+ALTER TABLE `surgical_report_versions`
+  ADD CONSTRAINT `fk_report_version_report` FOREIGN KEY (`id_report`) REFERENCES `surgical_reports` (`id_report`),
+  ADD CONSTRAINT `fk_report_version_reviewer` FOREIGN KEY (`reviewed_by`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`),
+  ADD CONSTRAINT `fk_report_version_user` FOREIGN KEY (`codigo_usuario`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`);
+
+--
+-- Constraints for table `sur_auditory_log`
+--
+ALTER TABLE `sur_auditory_log`
+  ADD CONSTRAINT `fk_sur_audit_usuario` FOREIGN KEY (`codigo_usuario`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`);
+
+--
+-- Constraints for table `sur_interconsultations`
+--
+ALTER TABLE `sur_interconsultations`
+  ADD CONSTRAINT `fk_sur_ic_operation` FOREIGN KEY (`id_operation`) REFERENCES `surgical_operations` (`id_operation`),
+  ADD CONSTRAINT `fk_sur_ic_req_user` FOREIGN KEY (`requesting_user`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`),
+  ADD CONSTRAINT `fk_sur_ic_resp_user` FOREIGN KEY (`responding_user`) REFERENCES `imtm2026_hospital`.`comun_usuarios` (`codigo_usuario`);
+COMMIT;
+
+/*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;
+/*!40101 SET CHARACTER_SET_RESULTS=@OLD_CHARACTER_SET_RESULTS */;
+/*!40101 SET COLLATION_CONNECTION=@OLD_COLLATION_CONNECTION */;
